@@ -1,0 +1,64 @@
+import type { Photo, PhotoSource, PhotosResponse, SessionState, SyncStatus } from './types';
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string, message?: string) {
+    super(message ?? code);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, { credentials: 'same-origin', ...init });
+  const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) {
+    throw new ApiError(
+      response.status,
+      typeof data.error === 'string' ? data.error : 'request_failed',
+      typeof data.message === 'string' ? data.message : undefined,
+    );
+  }
+  return data as T;
+}
+
+export function getSession(): Promise<SessionState> {
+  return requestJson<SessionState>('/api/session', { cache: 'no-store' });
+}
+
+export async function loadPhotos(
+  onProgress?: (loaded: number, total: number) => void,
+): Promise<{ photos: Photo[]; source: PhotoSource; version: number; total: number }> {
+  const photos: Photo[] = [];
+  let cursor: string | null = null;
+  let total = 0;
+  let source: PhotoSource = 'public';
+  let version = 0;
+
+  for (let page = 0; page < 40; page += 1) {
+    const query: string = `/api/photos?limit=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+    const data: PhotosResponse = await requestJson<PhotosResponse>(query, { cache: 'no-store' });
+    source = data.source;
+    total = data.total;
+    version = data.version;
+    photos.push(...data.photos);
+    onProgress?.(photos.length, total);
+    if (!data.nextCursor || data.photos.length === 0) break;
+    cursor = data.nextCursor;
+  }
+
+  return { photos, source, version, total };
+}
+
+export function getSyncStatus(): Promise<SyncStatus> {
+  return requestJson<SyncStatus>('/api/photos/status', { cache: 'no-store' });
+}
+
+export function photoUrl(photo: Photo, size: 'micro' | 'thumb' | 'medium' | 'large'): string {
+  return `/api/img/${encodeURIComponent(photo.id)}?size=${size}&v=${photo.v ?? 1}&t=${encodeURIComponent(photo.t)}`;
+}
+
+export function videoUrl(photo: Photo): string {
+  return `/api/video/${encodeURIComponent(photo.id)}?v=${photo.v ?? 1}&t=${encodeURIComponent(photo.t)}`;
+}
