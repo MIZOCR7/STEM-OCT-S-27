@@ -57,6 +57,9 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<Renderer | null>(null);
   const cameraRef = useRef<Camera | null>(null);
+  // Draws one frame at once. The animation loop is paused in a hidden tab, so
+  // direct interactions repaint themselves instead of waiting for it.
+  const paintRef = useRef<(() => void) | null>(null);
   const hoverRef = useRef(-1);
   const nowRef = useRef(0);
   const fadeRef = useRef({ start: 0, duration: 1100 });
@@ -94,6 +97,13 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
     cameraRef.current?.setWorld(layout.width, layout.height);
   }, [photos, layout]);
 
+  const zoomBy = useCallback((factor: number) => {
+    const camera = cameraRef.current;
+    if (!camera) return;
+    camera.zoomTo(camera.scale * factor, camera.vw / 2, camera.vh / 2);
+    paintRef.current?.();
+  }, []);
+
   const originFor = useCallback((index: number): Rect | null => {
     const renderer = rendererRef.current;
     const camera = cameraRef.current;
@@ -118,6 +128,12 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
     const camera = new Camera(layoutRef.current.width, layoutRef.current.height);
     cameraRef.current = camera;
     renderer.setData(photosRef.current, layoutRef.current);
+
+    const paint = () => {
+      nowRef.current = performance.now();
+      renderer.render(camera, hoverRef.current, 1, nowRef.current);
+    };
+    paintRef.current = paint;
 
     if (import.meta.env.DEV) {
       (window as unknown as { __archive?: unknown }).__archive = { camera, renderer, layoutRef };
@@ -302,6 +318,7 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
         const midX = (a.x + b.x) / 2;
         const midY = (a.y + b.y) / 2;
         camera.zoomTo(pinch.scale * (distance / Math.max(1, pinch.distance)), midX, midY);
+        paint();
         hoverRef.current = -1;
         return;
       }
@@ -327,6 +344,7 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
         const now = performance.now();
         const dt = Math.max(8, now - lastMove) / 1000;
         camera.pan(dx, dy);
+        paint();
         velocity = { x: -dx / camera.scale / dt, y: -dy / camera.scale / dt };
         lastMove = now;
         if (Math.hypot(point.x - drag.startX, point.y - drag.startY) > 6) drag.moved = true;
@@ -388,12 +406,17 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
     // The wheel and the trackpad both zoom, around the pointer, so a small
     // photograph can be brought close without opening it. A pinch arrives as
     // ctrl+wheel with tiny deltas and is given a finer step.
+    //
+    // The zoom is applied immediately rather than tweened: a tween is advanced by
+    // the animation frame, and that loop is paused whenever the browser decides
+    // the tab is not visible, which would swallow the gesture entirely.
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       const point = position(event);
       const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
       const unit = event.ctrlKey || event.metaKey ? 0.006 : 0.0022;
-      camera.animateZoom(Math.exp(-delta * unit), point.x, point.y, 120);
+      camera.zoomTo(camera.scale * Math.exp(-delta * unit), point.x, point.y);
+      paint();
     };
 
     const onDoubleClick = (event: MouseEvent) => {
@@ -417,7 +440,9 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
     canvas.addEventListener('pointerup', endPointer);
     canvas.addEventListener('pointercancel', endPointer);
     canvas.addEventListener('pointerleave', onPointerLeave);
-    canvas.addEventListener('wheel', onWheel, { passive: false });
+    // On the wrapper, so a wheel anywhere over the field zooms even if a small
+    // overlay happens to be under the pointer.
+    wrap.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('dblclick', onDoubleClick);
     canvas.addEventListener('contextmenu', onContextMenu);
     canvas.addEventListener('dragstart', onDragStart);
@@ -463,7 +488,7 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
       canvas.removeEventListener('pointerup', endPointer);
       canvas.removeEventListener('pointercancel', endPointer);
       canvas.removeEventListener('pointerleave', onPointerLeave);
-      canvas.removeEventListener('wheel', onWheel);
+      wrap.removeEventListener('wheel', onWheel);
       canvas.removeEventListener('dblclick', onDoubleClick);
       canvas.removeEventListener('contextmenu', onContextMenu);
       canvas.removeEventListener('dragstart', onDragStart);
@@ -471,6 +496,7 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
       renderer.dispose();
       rendererRef.current = null;
       cameraRef.current = null;
+      paintRef.current = null;
     };
     // The renderer and camera live for the lifetime of the mounted gallery.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -519,6 +545,29 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
           +{arrival} new photograph{arrival === 1 ? '' : 's'}
         </div>
       )}
+
+      <div className="zoom" role="group" aria-label="Zoom the field">
+        <button
+          type="button"
+          className="zoom__button"
+          onClick={() => zoomBy(1 / 1.35)}
+          aria-label="Zoom out"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M3.5 8h9" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="zoom__button"
+          onClick={() => zoomBy(1.35)}
+          aria-label="Zoom in"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 3.5v9M3.5 8h9" />
+          </svg>
+        </button>
+      </div>
 
       {lightbox >= 0 && (
         <Lightbox

@@ -46,9 +46,11 @@ scripts/          worker bundler, Drive credential check, sync + public-mode ver
   (~170 MB) and off-screen atoms release theirs. Videos are streamed from `/api/video/:id` with byte
   ranges, so playback starts without downloading the whole file first.
 - **Camera**: drag empty space to pan; the **mouse wheel, a trackpad scroll and a pinch all zoom around
-  the pointer**, so a small atom can be brought up to any size without opening it. Double-click (or
-  double-tap on a phone) dives in. Momentum is frame-rate independent, and the opening view drifts in
-  from the edge of the field.
+  the pointer**, so a small atom can be brought up to any size without opening it. The **−/+ buttons in
+  the bottom-right corner** do the same for anyone without a wheel. Zoom is applied immediately rather
+  than eased, so it never depends on the animation frame (that loop is paused in a background or
+  occluded tab, which used to swallow the gesture). Double-click (or double-tap on a phone) dives in.
+  Momentum is frame-rate independent, and the opening view drifts in from the edge of the field.
 - **Movable**: dragging a photograph itself lifts it and carries it under the pointer; it stays where it
   is dropped, and the positions are remembered in the visitor's browser. A carried photograph is held
   inside the screen, so it can never be lost off the edge. Videos are atoms too — their atom is a frame
@@ -245,9 +247,10 @@ build.
   returns to the same view, the Canvas2D fallback draws, `/api/photos/status` polls with no console
   errors, and the visit cookie is issued automatically with no sign-in.
 - The header reads `STEM OCT S'27` over the field, and carries the live count of moments.
-- Wheel and trackpad zoom (`scale 0.532 → 0.902` for one wheel gesture) keeps the world point under the
-  pointer fixed (drift `0, 0` px); ctrl+wheel (a trackpad pinch) steps finer, and the maximum zoom was
-  raised to 7× to inspect a small atom.
+- Wheel and trackpad zoom applies synchronously, with no animation frame involved: one wheel gesture
+  moved the scale `0.230 → 0.320` and back `0.320 → 0.230` while the tab reported itself hidden, and a
+  two-finger pinch on the canvas moved it `0.301 → 0.482`. The −/+ buttons move it `0.482 → 0.651` per
+  press, and the zoom is anchored on the pointer (world drift `0, 0` px). Maximum zoom is 7×.
 - Opening a photograph now starts exactly on its icon (`translate` and `scale` measured from the atom's
   centre) and closing ends on that same centre at the icon's own size (e.g. ended at `197, 398` at
   `27×27 px` for a `27 px` atom), rather than at a screen corner.
