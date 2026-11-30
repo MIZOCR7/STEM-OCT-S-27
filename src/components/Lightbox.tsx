@@ -17,17 +17,30 @@ function containRect(photo: Photo, width: number, height: number): Rect {
   return frameRect(aspect, width, height);
 }
 
+/** The part of the screen actually visible, even with mobile toolbars showing. */
+function viewport(): { w: number; h: number } {
+  const vv = window.visualViewport;
+  return { w: vv?.width ?? window.innerWidth, h: vv?.height ?? window.innerHeight };
+}
+
 function frameRect(aspect: number, width: number, height: number): Rect {
+  const safe = aspect > 0.05 && Number.isFinite(aspect) ? aspect : 1;
   const compact = width < 700;
-  const maxW = Math.min(width * (compact ? 0.94 : 0.88), 1680);
-  const maxH = height * (compact ? 0.78 : 0.84);
+  const maxW = Math.min(width * (compact ? 0.92 : 0.88), 1680);
+  // Leave room for the close button, the arrows and the counter on a phone.
+  const maxH = height * (compact ? 0.72 : 0.84);
   let w = maxW;
-  let h = w / aspect;
+  let h = w / safe;
   if (h > maxH) {
     h = maxH;
-    w = h * aspect;
+    w = h * safe;
   }
-  return { x: (width - w) / 2, y: (height - h) / 2 - height * 0.012, w, h };
+  return {
+    x: Math.max(0, (width - w) / 2),
+    y: Math.max(10, (height - h) / 2 - height * 0.012),
+    w,
+    h,
+  };
 }
 
 const OPEN_EASE = 'cubic-bezier(.16,1,.3,1)';
@@ -35,9 +48,10 @@ const OPEN_EASE = 'cubic-bezier(.16,1,.3,1)';
 export function Lightbox({ photos, index, originFor, onChange, onClose }: LightboxProps) {
   const photo = photos[index];
   const isVideo = photo.k === 'video';
-  const [target, setTarget] = useState<Rect>(() =>
-    containRect(photo, window.innerWidth, window.innerHeight),
-  );
+  const [target, setTarget] = useState<Rect>(() => {
+    const vp = viewport();
+    return containRect(photo, vp.w, vp.h);
+  });
   const [loaded, setLoaded] = useState(false);
   const [leaving, setLeaving] = useState<{ photo: Photo; dir: number } | null>(null);
 
@@ -56,13 +70,12 @@ export function Lightbox({ photos, index, originFor, onChange, onClose }: Lightb
   // A photograph can finish decoding before React attaches onLoad.
   useEffect(() => {
     setLoaded(false);
-    setTarget(containRect(photo, window.innerWidth, window.innerHeight));
+    const vp = viewport();
+    setTarget(containRect(photo, vp.w, vp.h));
     const image = imageRef.current;
     if (image?.complete && image.naturalWidth > 0) {
       setLoaded(true);
-      setTarget(
-        frameRect(image.naturalWidth / image.naturalHeight, window.innerWidth, window.innerHeight),
-      );
+      setTarget(frameRect(image.naturalWidth / image.naturalHeight, vp.w, vp.h));
     }
   }, [photo]);
 
@@ -80,9 +93,19 @@ export function Lightbox({ photos, index, originFor, onChange, onClose }: Lightb
   }, [photo]);
 
   useEffect(() => {
-    const onResize = () => setTarget(containRect(photo, window.innerWidth, window.innerHeight));
+    const onResize = () => {
+      const vp = viewport();
+      setTarget(containRect(photo, vp.w, vp.h));
+    };
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+      vv?.removeEventListener('resize', onResize);
+    };
   }, [photo]);
 
   // Grow the frame out of the atom that was clicked: it starts as a circle and
@@ -91,8 +114,10 @@ export function Lightbox({ photos, index, originFor, onChange, onClose }: Lightb
     const frame = frameRef.current;
     const origin = originFor(index);
     if (frame && origin) {
-      const dx = origin.x - target.x;
-      const dy = origin.y - target.y;
+      // Centre-to-centre, so the frame grows out of the icon itself rather than
+      // appearing offset by half its own width.
+      const dx = origin.x + origin.w / 2 - (target.x + target.w / 2);
+      const dy = origin.y + origin.h / 2 - (target.y + target.h / 2);
       frame.animate(
         [
           {
@@ -103,7 +128,7 @@ export function Lightbox({ photos, index, originFor, onChange, onClose }: Lightb
           },
           { transform: 'translate(0, 0) scale(1, 1)', borderRadius: '10px', opacity: 1, filter: 'blur(0px)' },
         ],
-        { duration: 640, easing: OPEN_EASE, fill: 'both' },
+        { duration: 700, easing: OPEN_EASE, fill: 'both' },
       );
     }
     backdropRef.current?.animate([{ opacity: 0 }, { opacity: 1 }], {
@@ -159,17 +184,19 @@ export function Lightbox({ photos, index, originFor, onChange, onClose }: Lightb
     });
 
     if (frame && origin) {
+      const dx = origin.x + origin.w / 2 - (target.x + target.w / 2);
+      const dy = origin.y + origin.h / 2 - (target.y + target.h / 2);
       const animation = frame.animate(
         [
           { transform: 'translate(0, 0) scale(1, 1)', opacity: 1, borderRadius: '10px', filter: 'blur(0px)' },
           {
-            transform: `translate(${origin.x - target.x}px, ${origin.y - target.y}px) scale(${origin.w / target.w}, ${origin.h / target.h})`,
+            transform: `translate(${dx}px, ${dy}px) scale(${origin.w / target.w}, ${origin.h / target.h})`,
             opacity: 0.35,
             borderRadius: '50%',
             filter: 'blur(2px)',
           },
         ],
-        { duration: 380, easing: 'cubic-bezier(.4,0,.72,1)', fill: 'both' },
+        { duration: 420, easing: 'cubic-bezier(.4,0,.72,1)', fill: 'both' },
       );
       animation.onfinish = () => {
         window.clearTimeout(fallback);
@@ -357,13 +384,8 @@ export function Lightbox({ photos, index, originFor, onChange, onClose }: Lightb
                 setLoaded(true);
                 const video = event.currentTarget;
                 if (video.videoWidth > 0 && video.videoHeight > 0) {
-                  setTarget(
-                    frameRect(
-                      video.videoWidth / video.videoHeight,
-                      window.innerWidth,
-                      window.innerHeight,
-                    ),
-                  );
+                  const vp = viewport();
+                  setTarget(frameRect(video.videoWidth / video.videoHeight, vp.w, vp.h));
                 }
               }}
               onLoadedData={() => setLoaded(true)}
@@ -381,13 +403,8 @@ export function Lightbox({ photos, index, originFor, onChange, onClose }: Lightb
                 setLoaded(true);
                 const image = event.currentTarget;
                 if (image.naturalWidth > 0 && image.naturalHeight > 0) {
-                  setTarget(
-                    frameRect(
-                      image.naturalWidth / image.naturalHeight,
-                      window.innerWidth,
-                      window.innerHeight,
-                    ),
-                  );
+                  const vp = viewport();
+                  setTarget(frameRect(image.naturalWidth / image.naturalHeight, vp.w, vp.h));
                 }
               }}
               onError={() => setLoaded(false)}

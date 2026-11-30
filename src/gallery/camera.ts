@@ -21,7 +21,7 @@ export class Camera {
   vw = 1;
   vh = 1;
   minScale = 0.04;
-  maxScale = 4.6;
+  maxScale = 7;
   defaultScale = 1;
 
   private tween: Tween | null = null;

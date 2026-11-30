@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Camera } from '../gallery/camera';
-import { atomAt, buildUniverse } from '../gallery/layout';
+import { atomAt, atomX, atomY, buildUniverse } from '../gallery/layout';
 import { createRenderer, type Renderer } from '../gallery/renderer';
 import type { Photo, PhotoSource, Rect } from '../lib/types';
 import { SITE } from '../config';
@@ -125,10 +125,15 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
 
     let initialized = false;
     const resize = () => {
-      const width = wrap.clientWidth;
-      const height = wrap.clientHeight;
+      // On a phone the layout viewport extends behind the browser toolbars, so
+      // the field is sized to what is actually visible instead.
+      const visual = window.visualViewport;
+      const width = Math.round(visual?.width ?? wrap.clientWidth);
+      const height = Math.round(visual?.height ?? wrap.clientHeight);
       if (width === 0 || height === 0) return;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
       renderer.resize(width, height, dpr);
       camera.setViewport(width, height);
       if (!initialized) {
@@ -141,6 +146,8 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
 
     const observer = new ResizeObserver(resize);
     observer.observe(wrap);
+    window.visualViewport?.addEventListener('resize', resize);
+    window.visualViewport?.addEventListener('scroll', resize);
 
     const pointers = new Map<number, { x: number; y: number }>();
     let drag: {
@@ -162,12 +169,46 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
     let velocity = { x: 0, y: 0 };
     let lastMove = performance.now();
     let clickTimer = 0;
+    let lastTapAt = 0;
+    let lastTapX = 0;
+    let lastTapY = 0;
 
     const openPhoto = (index: number) => {
       const photo = photosRef.current[index];
       if (!photo) return;
       window.clearTimeout(clickTimer);
       clickTimer = window.setTimeout(() => setLightboxId(photo.id), 200);
+    };
+
+    // A carried atom can never be dropped outside the screen, so it can always
+    // be found and picked up again.
+    const keepOnScreen = (index: number) => {
+      const field = layoutRef.current;
+      const now = nowRef.current;
+      const radius = field.radius[index] * camera.scale;
+      const sx = (atomX(field, index, now) - camera.cx) * camera.scale + camera.vw / 2;
+      const sy = (atomY(field, index, now) - camera.cy) * camera.scale + camera.vh / 2;
+      const margin = Math.max(16, Math.min(radius * 0.6, 52));
+      const tx = Math.min(Math.max(sx, margin), camera.vw - margin);
+      const ty = Math.min(Math.max(sy, margin), camera.vh - margin);
+      if (tx !== sx) field.ox[index] += (tx - sx) / camera.scale;
+      if (ty !== sy) field.oy[index] += (ty - sy) / camera.scale;
+    };
+
+    // One tap opens a photograph; a quick second tap zooms the field instead.
+    const handleTap = (x: number, y: number) => {
+      const now = performance.now();
+      const doubleTap =
+        now - lastTapAt < 340 && Math.hypot(x - lastTapX, y - lastTapY) < 44;
+      lastTapAt = doubleTap ? 0 : now;
+      lastTapX = x;
+      lastTapY = y;
+      if (doubleTap) {
+        window.clearTimeout(clickTimer);
+        camera.animateZoom(2.2, x, y, 420);
+        return;
+      }
+      openPhoto(indexAt(x, y));
     };
 
     const saveOffsets = () => {
@@ -271,6 +312,7 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
           const field = layoutRef.current;
           field.ox[carry.index] = carry.originX + (world.x - carry.worldX);
           field.oy[carry.index] = carry.originY + (world.y - carry.worldY);
+          keepOnScreen(carry.index);
           if (Math.hypot(point.x - drag.startX, point.y - drag.startY) > 3) {
             carry.moved = true;
             drag.moved = true;
@@ -306,10 +348,13 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
           const carried = carry;
           carry = null;
           if (carried.moved) saveOffsets();
-          else openPhoto(carried.index);
+          else {
+            const point = position(event);
+            handleTap(point.x, point.y);
+          }
         } else if (wasDrag && !wasDrag.moved) {
           const point = position(event);
-          openPhoto(indexAt(point.x, point.y));
+          handleTap(point.x, point.y);
         } else if (wasDrag && wasDrag.moved) {
           camera.setVelocity(
             Math.max(-MAX_VELOCITY, Math.min(MAX_VELOCITY, velocity.x)),
@@ -340,18 +385,15 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
       }
     };
 
+    // The wheel and the trackpad both zoom, around the pointer, so a small
+    // photograph can be brought close without opening it. A pinch arrives as
+    // ctrl+wheel with tiny deltas and is given a finer step.
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       const point = position(event);
-      const isZoom =
-        event.ctrlKey || event.metaKey || event.deltaMode !== 0 || Math.abs(event.deltaY) >= 40;
-
-      if (isZoom) {
-        const factor = Math.exp(-event.deltaY * (event.ctrlKey ? 0.006 : 0.0016));
-        camera.animateZoom(factor, point.x, point.y, 150);
-      } else {
-        camera.pan(-event.deltaX, -event.deltaY);
-      }
+      const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+      const unit = event.ctrlKey || event.metaKey ? 0.006 : 0.0022;
+      camera.animateZoom(Math.exp(-delta * unit), point.x, point.y, 120);
     };
 
     const onDoubleClick = (event: MouseEvent) => {
@@ -414,6 +456,8 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
       window.clearInterval(backgroundTick);
       window.clearTimeout(clickTimer);
       observer.disconnect();
+      window.visualViewport?.removeEventListener('resize', resize);
+      window.visualViewport?.removeEventListener('scroll', resize);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', endPointer);

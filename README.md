@@ -45,13 +45,22 @@ scripts/          worker bundler, Drive credential check, sync + public-mode ver
   preview requests `large` only when opened and warms its neighbours. Textures live in an LRU budget
   (~170 MB) and off-screen atoms release theirs. Videos are streamed from `/api/video/:id` with byte
   ranges, so playback starts without downloading the whole file first.
-- **Camera**: drag empty space to pan, wheel/pinch to zoom, double-click to dive in. Momentum is
-  frame-rate independent, and the opening view drifts in from the edge of the field.
+- **Camera**: drag empty space to pan; the **mouse wheel, a trackpad scroll and a pinch all zoom around
+  the pointer**, so a small atom can be brought up to any size without opening it. Double-click (or
+  double-tap on a phone) dives in. Momentum is frame-rate independent, and the opening view drifts in
+  from the edge of the field.
 - **Movable**: dragging a photograph itself lifts it and carries it under the pointer; it stays where it
-  is dropped, and the positions are remembered in the visitor's browser. Videos are atoms too — their
-  atom is a frame from the video, and opening one plays it in the same frame.
+  is dropped, and the positions are remembered in the visitor's browser. A carried photograph is held
+  inside the screen, so it can never be lost off the edge. Videos are atoms too — their atom is a frame
+  from the video, and opening one plays it in the same frame.
 - **Live**: the client polls the index and folds new, replaced and deleted photographs into the field in
   place, keeping the ones you are looking at exactly where they are.
+- **Opening and closing**: the preview grows out of the icon that was clicked (a circle that unrolls into
+  the photograph) and, on the way out, shrinks back into the very same icon at its exact size and
+  position. It is centre-to-centre, so it never drifts to a screen corner.
+- **Phones**: the field is measured against the visual viewport (not the layout viewport that runs behind
+  the browser toolbars), pinch and double-tap work, and an open photograph is always fitted inside the
+  visible screen, re-fitting when the toolbars slide or the device rotates.
 
 ---
 
@@ -236,6 +245,14 @@ build.
   returns to the same view, the Canvas2D fallback draws, `/api/photos/status` polls with no console
   errors, and the visit cookie is issued automatically with no sign-in.
 - The header reads `STEM OCT S'27` over the field, and carries the live count of moments.
+- Wheel and trackpad zoom (`scale 0.532 → 0.902` for one wheel gesture) keeps the world point under the
+  pointer fixed (drift `0, 0` px); ctrl+wheel (a trackpad pinch) steps finer, and the maximum zoom was
+  raised to 7× to inspect a small atom.
+- Opening a photograph now starts exactly on its icon (`translate` and `scale` measured from the atom's
+  centre) and closing ends on that same centre at the icon's own size (e.g. ended at `197, 398` at
+  `27×27 px` for a `27 px` atom), rather than at a screen corner.
+- On a 390×844 viewport the open frame measured `16, 277, 359×269` — fully inside the screen — and a
+  photograph dragged far past the edge stayed inside it on screen.
 - Dragging an atom moves it exactly with the pointer (measured 160×70 px for a 160×70 px drag), leaves the
   preview closed, and writes the new position to `localStorage`; empty space still pans the camera.
 - `/api/video/:id` streams a byte range end to end (`206 Partial Content`, `content-range`, matching

@@ -72,15 +72,16 @@ img {
   height: 100%;
   display: block;
   cursor: grab;
+  touch-action: none;
   transform-origin: 50% 50%;
   transition: transform 900ms cubic-bezier(0.16, 1, 0.3, 1),
     filter 900ms cubic-bezier(0.16, 1, 0.3, 1);
   will-change: transform;
 }
 
-/* The field recedes and dims while a photograph is open. */
+/* The field recedes and dims while a photograph is open. It is not scaled, so
+   the preview can shrink back into the exact icon it came from. */
 .gallery.is-previewing .gallery__canvas {
-  transform: scale(1.06);
   filter: brightness(0.42) saturate(0.9);
 }
 
