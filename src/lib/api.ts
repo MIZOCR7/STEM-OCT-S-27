@@ -12,12 +12,25 @@ export class ApiError extends Error {
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { credentials: 'same-origin', ...init });
-  const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  const type = response.headers.get('content-type') ?? '';
+  const data = (type.includes('json') ? await response.json().catch(() => ({})) : {}) as Record<
+    string,
+    unknown
+  >;
   if (!response.ok) {
     throw new ApiError(
       response.status,
       typeof data.error === 'string' ? data.error : 'request_failed',
       typeof data.message === 'string' ? data.message : undefined,
+    );
+  }
+  // A host that only serves the built page answers /api/* with HTML. Say so
+  // plainly instead of treating an empty object as a valid archive.
+  if (!type.includes('json')) {
+    throw new ApiError(
+      502,
+      'no_api',
+      'This address is serving the page without its photo service, so the folder cannot be read.',
     );
   }
   return data as T;

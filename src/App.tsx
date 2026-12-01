@@ -26,7 +26,7 @@ export default function App() {
   const [source, setSource] = useState<PhotoSource>('public');
   const [progress, setProgress] = useState({ loaded: 0, total: 0 });
   const [error, setError] = useState<string | null>(null);
-  const [offline, setOffline] = useState(false);
+  const [offline, setOffline] = useState<{ kind: 'network' | 'server'; message: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [syncing, setSyncing] = useState(false);
   const [arrival, setArrival] = useState<{ count: number; at: number } | null>(null);
@@ -41,14 +41,21 @@ export default function App() {
     const run = async () => {
       setPhotos(null);
       setError(null);
-      setOffline(false);
+      setOffline(null);
       setSyncing(false);
 
       let state: SessionState;
       try {
         state = await getSession();
-      } catch {
-        if (!cancelled) setOffline(true);
+      } catch (caught) {
+        if (cancelled) return;
+        setOffline({
+          kind: caught instanceof ApiError ? 'server' : 'network',
+          message:
+            caught instanceof ApiError && caught.message !== caught.code
+              ? caught.message
+              : 'The archive is not answering on this address.',
+        });
         return;
       }
       if (cancelled) return;
@@ -82,6 +89,20 @@ export default function App() {
       cancelled = true;
     };
   }, [attempt]);
+
+  // Retries by itself while the archive is unreachable: a phone or tablet loses
+  // its connection for a moment far more often than it loses it for good.
+  useEffect(() => {
+    if (!offline) return;
+    const delay = Math.min(30_000, 2_000 * 2 ** Math.min(attempt, 4));
+    const timer = window.setTimeout(() => setAttempt((value) => value + 1), delay);
+    const retry = () => setAttempt((value) => value + 1);
+    window.addEventListener('online', retry);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('online', retry);
+    };
+  }, [offline, attempt]);
 
   const configured = Boolean(session?.configured);
   const ready = photos !== null;
@@ -166,8 +187,12 @@ export default function App() {
       <main className="state">
         <div className="state__inner">
           <span className="mark__dot" />
-          <h1>Offline</h1>
-          <p>We could not reach the archive. Check your connection.</p>
+          <h1>{offline.kind === 'network' ? 'Offline' : 'Not available'}</h1>
+          <p>
+            {offline.kind === 'network'
+              ? 'We could not reach the archive. Check your connection — this page retries on its own.'
+              : offline.message}
+          </p>
           <button type="button" onClick={() => setAttempt((value) => value + 1)}>
             Try again
           </button>

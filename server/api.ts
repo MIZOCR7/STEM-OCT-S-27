@@ -1,10 +1,10 @@
 import { createSession, hasValidSession, photoToken, safeEqual, sessionCookie } from './auth';
 import { DriveError, fetchPhoto, fetchVideo, type PhotoSize } from './drive';
-import { photoSource, type Env, type ExecutionContext } from './env';
+import { normalizeEnv, photoSource, type Env, type ExecutionContext } from './env';
 import { fixtureCount, fixturePhotos, fixtureSvg } from './fixtures';
 import { openStore } from './index-store';
 import { fetchPublicPhoto, fetchPublicVideo } from './public-drive';
-import { ensureFresh, runSync, syncStatus } from './sync';
+import { drainSync, ensureFresh, runSync, syncStatus } from './sync';
 
 const PAGE_SIZE = 600;
 const MAX_PAGE_SIZE = 1000;
@@ -47,9 +47,11 @@ async function hasSyncToken(request: Request, env: Env): Promise<boolean> {
 
 export async function handleRequest(
   request: Request,
-  env: Env,
+  rawEnv: Env,
   ctx?: ExecutionContext,
 ): Promise<Response> {
+  // A deploy with no variables at all still opens the class folder.
+  const env = normalizeEnv(rawEnv);
   const url = new URL(request.url);
   const path = url.pathname;
   const method = request.method;
@@ -132,7 +134,23 @@ export async function handleRequest(
       const offset = Math.max(0, Number(url.searchParams.get('cursor')) || 0);
 
       const fixtures = photoSource(env) === 'fixtures';
-      if (!fixtures) await ensureFresh(env, waitUntil);
+      if (!fixtures) {
+        // A fresh serverless instance has an empty index and no lease, and its
+        // first visitor should not stare at an empty field: read the folder
+        // inline once (bounded) before answering. Later requests only schedule
+        // the background pass.
+        const existing = openStore(env);
+        const state = await existing.state();
+        const cold = !state.lastSyncMs && !state.startedMs && (await existing.count()) === 0;
+        if (cold) {
+          await Promise.race([
+            drainSync(env, 4).catch(() => undefined),
+            new Promise((resolve) => setTimeout(resolve, 8_000)),
+          ]);
+        } else {
+          await ensureFresh(env, waitUntil);
+        }
+      }
       const store = fixtures ? null : openStore(env);
 
       const all: Array<{ id: string; w: number; h: number; v?: number; mime?: string }> = fixtures

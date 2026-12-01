@@ -46,6 +46,28 @@ export function isDriveConfigured(env: Env): boolean {
   return Boolean(env.GOOGLE_DRIVE_FOLDER_ID && env.GOOGLE_SERVICE_ACCOUNT_JSON);
 }
 
+/**
+ * Zero-configuration defaults.
+ *
+ * The class folder is shared as "anyone with the link", so the gallery can run
+ * with no environment variables at all — which is exactly what a drag-and-drop
+ * deploy (Vercel, a static host behind a function) gives you. Set the variables
+ * to point at another folder, or to rotate the signing secret.
+ */
+export const DEFAULT_DRIVE_FOLDER_ID = '1pvMrpogrYejMANnQXyERJj2DOWCBz0aq';
+
+/** Signs visit cookies and per-file tokens when SESSION_SECRET is not set. */
+const FALLBACK_SESSION_SECRET =
+  'stem-oct-s-27/default-signing-secret/v1/9f2c4a7e5b8d1063a4c9e7f2b5d8a1c6';
+
+export function normalizeEnv(env: Env): Env {
+  return {
+    ...env,
+    GOOGLE_DRIVE_FOLDER_ID: env.GOOGLE_DRIVE_FOLDER_ID?.trim() || DEFAULT_DRIVE_FOLDER_ID,
+    SESSION_SECRET: env.SESSION_SECRET?.trim() || FALLBACK_SESSION_SECRET,
+  };
+}
+
 export type PhotoSource = 'drive' | 'public' | 'fixtures';
 
 /**
