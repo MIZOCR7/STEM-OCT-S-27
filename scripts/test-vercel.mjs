@@ -1,28 +1,46 @@
 import { build } from 'esbuild';
 import http from 'node:http';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 /**
- * Exercises the Vercel entry point exactly the way Vercel calls it: a Node
- * request/response pair, no Cloudflare bindings, and — on purpose — no
- * environment variables at all, because a drag-and-drop deploy has none.
+ * Exercises the deployed Vercel function exactly as Vercel will run it: the
+ * bundled file from `api/`, called with a Node request/response pair, and — on
+ * purpose — no environment variables at all, because a drag-and-drop deploy has
+ * none.
  */
 
-const work = mkdtempSync(path.join(tmpdir(), 'class-archive-vercel-'));
-const bundle = path.join(work, 'handler.mjs');
-
 await build({
-  entryPoints: ['api/[...path].ts'],
-  outfile: bundle,
+  entryPoints: ['server/vercel.ts'],
+  outfile: 'api/[route].js',
   bundle: true,
-  platform: 'node',
   format: 'esm',
+  platform: 'node',
   target: 'node20',
   logLevel: 'silent',
 });
+
+const bundlePath = path.resolve('api/[route].js');
+const bundle = readFileSync(bundlePath, 'utf8');
+
+let checks = 0;
+let failures = 0;
+const check = (name, ok, detail = '') => {
+  checks += 1;
+  if (ok) console.log(`  ok   ${name}`);
+  else {
+    failures += 1;
+    console.log(`  FAIL ${name}${detail ? ` — ${detail}` : ''}`);
+  }
+};
+
+check(
+  'the function is one self-contained file',
+  !/from\s+"\.\.?\//.test(bundle) && !/require\("\.\.?\//.test(bundle),
+  'still imports a relative file, which the host has to resolve',
+);
+check('the function has a default export', /export\s*\{[^}]*handler as default/.test(bundle) || /export default/.test(bundle), '');
 
 // Zero configuration on purpose.
 delete process.env.GOOGLE_DRIVE_FOLDER_ID;
@@ -31,7 +49,7 @@ delete process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
 delete process.env.DEV_FIXTURES;
 process.env.NODE_ENV = 'production';
 
-const { default: handler } = await import(pathToFileURL(bundle).href);
+const { default: handler } = await import(pathToFileURL(bundlePath).href);
 
 const server = http.createServer((req, res) => {
   handler(req, res).catch((error) => {
@@ -42,18 +60,6 @@ const server = http.createServer((req, res) => {
 
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
-
-let checks = 0;
-let failures = 0;
-const check = (name, ok, detail = '') => {
-  checks += 1;
-  if (ok) {
-    console.log(`  ok   ${name}`);
-  } else {
-    failures += 1;
-    console.log(`  FAIL ${name}${detail ? ` — ${detail}` : ''}`);
-  }
-};
 
 try {
   const session = await fetch(`${base}/api/session`);
@@ -77,15 +83,24 @@ try {
 
   const first = list[0];
   if (first) {
-    const image = await fetch(`${base}/api/img/${first.id}?size=thumb&v=1&t=${first.t}`, { headers: { cookie } });
+    // The flat route the browser actually uses on Vercel.
+    const image = await fetch(`${base}/api/img?id=${first.id}&size=thumb&v=1&t=${first.t}`, { headers: { cookie } });
     const bytes = (await image.arrayBuffer()).byteLength;
     check('a photo is proxied as an image', image.status === 200 && /^image\//.test(image.headers.get('content-type') ?? ''), `${image.status} ${image.headers.get('content-type')}`);
     check('the proxied photo has bytes', bytes > 500, `${bytes} bytes`);
     check('the photo is not cacheable by shared hosts', /private/.test(image.headers.get('cache-control') ?? ''), image.headers.get('cache-control') ?? '');
 
-    const forged = await fetch(`${base}/api/img/${first.id}?size=thumb&t=forged`, { headers: { cookie } });
+    // The path route still works, for the Worker and `vite dev`.
+    const legacy = await fetch(`${base}/api/img/${first.id}?size=thumb&v=1&t=${first.t}`, { headers: { cookie } });
+    check('the path form still serves the same photo', legacy.status === 200, `status ${legacy.status}`);
+
+    const forged = await fetch(`${base}/api/img?id=${first.id}&size=thumb&t=forged`, { headers: { cookie } });
     check('a forged media token is refused', forged.status === 401, `status ${forged.status}`);
   }
+
+  const status = await fetch(`${base}/api/status`, { headers: { cookie } });
+  const statusBody = await status.json();
+  check('the flat status route answers', status.status === 200 && typeof statusBody.total === 'number', `status ${status.status}`);
 
   const anonymous = await fetch(`${base}/api/photos`);
   check('photos refuse a request without the visit cookie', anonymous.status === 401, `status ${anonymous.status}`);

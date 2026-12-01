@@ -224,19 +224,25 @@ build.
 
 1. Push the repository and import it at **vercel.com → Add New → Project**. Keep the detected framework
    **Vite** (build `npm run build`, output `dist`) — `vercel.json` already states both.
-2. That is the whole setup. `api/[...path].ts` is deployed as one Node function and serves `/api/session`,
-   `/api/photos`, `/api/img/:id` and `/api/video/:id` with the same Drive code the Worker uses. Without
-   it only the page is deployed, every photo request answers with HTML, and the gallery can only show
-   its "offline" screen — that is what happened before the function existed.
-3. **Nothing has to be configured.** With no environment variables the function reads the class folder
+2. That is the whole setup. `api/[route].js` is one Node function and serves `/api/session`,
+   `/api/photos`, `/api/img?id=…`, `/api/video?id=…` and `/api/status` with the same Drive code the Worker
+   uses. Without it only the page is deployed, every photo request answers with HTML, and the gallery can
+   only show its "not available" screen — that is what happened before the function existed.
+3. The function is **one self-contained bundle** (`npm run build` regenerates it from `server/vercel.ts`
+   with `scripts/build-vercel.mjs`). That shape is deliberate: a TypeScript function that imports
+   `../server/*` relies on the host resolving those files, which is what made the first deploy answer
+   `FUNCTION_INVOCATION_FAILED`. The routes are flat for the same reason — Vercel's file routing matches
+   one segment after `/api`, so the browser asks with `?id=`; the Worker and `vite dev` still accept
+   `/api/img/<id>`. `engines.node` is pinned to `22.x`.
+4. **Nothing has to be configured.** With no environment variables the function reads the class folder
    from `DEFAULT_DRIVE_FOLDER_ID` in `server/env.ts` and signs visit cookies and photo tokens with a
    built-in secret. To point at another folder or rotate the secret, add `SESSION_SECRET` and
    `GOOGLE_DRIVE_FOLDER_ID` (plus `GOOGLE_SERVICE_ACCOUNT_JSON` for the official API) under
    **Settings → Environment Variables**, then redeploy.
-4. Vercel has no D1 binding, so the index lives in the function's memory: each fresh instance reads the
+5. Vercel has no D1 binding, so the index lives in the function's memory: each fresh instance reads the
    folder once, inline, on its first request (that first visit is never empty), then keeps it fresh on
    the same interval as everywhere else.
-5. Vercel Hobby caps a function response at about 4.5 MB, so an unusually long video cannot be streamed
+6. Vercel Hobby caps a function response at about 4.5 MB, so an unusually long video cannot be streamed
    through it. Photographs are a few hundred kilobytes each and are unaffected.
 
 ---
@@ -255,12 +261,13 @@ build.
 ## 7. What was verified
 
 - `tsc --noEmit`, `vite build` and the worker bundle complete cleanly.
-- The Vercel entry point (`bun run test:vercel`, 14 checks) is bundled and called the way Vercel calls it —
-  a Node request/response pair with **no environment variables at all**: `/api/session` answers
-  `configured: true` from the public folder, the very first `/api/photos` request already returns the
-  folder's photographs, a photo is proxied as `image/*` with a private cache header, a forged media token
-  is refused with `401`, a request without the visit cookie is refused with `401`, and unknown routes
-  answer JSON `404`.
+- The Vercel function (`bun run test:vercel`, 18 checks) is the exact file Vercel runs, checked for being
+  one self-contained module with a relative-free import list and a default export, then called the way
+  Vercel calls it — a Node request/response pair with **no environment variables at all**: `/api/session`
+  answers `configured: true` from the public folder, the very first `/api/photos` request already returns
+  the folder's photographs, a photo is proxied as `image/*` with a private cache header, the query route
+  and the path route serve the same photo, `/api/status` answers, a forged media token is refused with
+  `401`, a request without the visit cookie is refused with `401`, and unknown routes answer JSON `404`.
 - Public-link connection (`bun run test:public`, 13 checks): listing parse of image/folder/PDF entries,
   recursive subfolders, HEIC included through Drive thumbnails, rename and replacement detected, deleted
   photos pruned, images streamed at three sizes, and a failing crawl keeping the last good index.

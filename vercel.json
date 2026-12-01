@@ -3,7 +3,7 @@
   "framework": "vite",
   "outputDirectory": "dist",
   "functions": {
-    "api/**/*.ts": {
+    "api/**/*.js": {
       "maxDuration": 60,
       "memory": 1024
     }

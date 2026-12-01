@@ -27,6 +27,20 @@ function json(data: unknown, status = 200, extra: Record<string, string> = {}): 
   });
 }
 
+/**
+ * A media route answers both shapes: `/api/img/<id>` (Worker, `vite dev`) and
+ * `/api/img?id=<id>` — Vercel's file routing only matches one path segment, so
+ * the browser uses the query form there.
+ */
+function mediaId(path: string, prefix: string, url: URL): string {
+  if (path === prefix) return url.searchParams.get('id') ?? '';
+  return decodeURIComponent(path.slice(prefix.length + 1));
+}
+
+function isMediaPath(path: string, prefix: string): boolean {
+  return path === prefix || path.startsWith(`${prefix}/`);
+}
+
 function isSecure(request: Request): boolean {
   return new URL(request.url).protocol === 'https:';
 }
@@ -109,7 +123,7 @@ export async function handleRequest(
       return json({ error: 'unauthorized' }, 401);
     }
 
-    if (path === '/api/photos/status' && method === 'GET') {
+    if ((path === '/api/photos/status' || path === '/api/status') && method === 'GET') {
       if (photoSource(env) === 'fixtures') {
         const total = fixtureCount(env);
         return json({
@@ -191,8 +205,8 @@ export async function handleRequest(
 
     // Videos are streamed as-is (byte ranges included) so playback can start
     // immediately; the same session token and index gate as photographs.
-    if (path.startsWith('/api/video/') && (method === 'GET' || method === 'HEAD')) {
-      const id = decodeURIComponent(path.slice('/api/video/'.length));
+    if (isMediaPath(path, '/api/video') && (method === 'GET' || method === 'HEAD')) {
+      const id = mediaId(path, '/api/video', url);
       const token = url.searchParams.get('t') ?? '';
       const expected = await photoToken(env, id);
       if (!safeEqual(token, expected)) return json({ error: 'unauthorized' }, 401);
@@ -221,8 +235,8 @@ export async function handleRequest(
       });
     }
 
-    if (path.startsWith('/api/img/') && method === 'GET') {
-      const id = decodeURIComponent(path.slice('/api/img/'.length));
+    if (isMediaPath(path, '/api/img') && method === 'GET') {
+      const id = mediaId(path, '/api/img', url);
       const token = url.searchParams.get('t') ?? '';
       const expected = await photoToken(env, id);
       if (!safeEqual(token, expected)) return json({ error: 'unauthorized' }, 401);

@@ -65,13 +65,15 @@ export async function loadPhotos(
 }
 
 export function getSyncStatus(): Promise<SyncStatus> {
-  return requestJson<SyncStatus>('/api/photos/status', { cache: 'no-store' });
+  return requestJson<SyncStatus>('/api/status', { cache: 'no-store' });
 }
 
+// Flat routes with the id in the query: a host can only be relied on to route a
+// single segment after /api, and this shape works on every one of them.
 export function photoUrl(photo: Photo, size: 'micro' | 'thumb' | 'medium' | 'large'): string {
-  return `/api/img/${encodeURIComponent(photo.id)}?size=${size}&v=${photo.v ?? 1}&t=${encodeURIComponent(photo.t)}`;
+  return `/api/img?id=${encodeURIComponent(photo.id)}&size=${size}&v=${photo.v ?? 1}&t=${encodeURIComponent(photo.t)}`;
 }
 
 export function videoUrl(photo: Photo): string {
-  return `/api/video/${encodeURIComponent(photo.id)}?v=${photo.v ?? 1}&t=${encodeURIComponent(photo.t)}`;
+  return `/api/video?id=${encodeURIComponent(photo.id)}&v=${photo.v ?? 1}&t=${encodeURIComponent(photo.t)}`;
 }
