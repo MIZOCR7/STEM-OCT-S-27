@@ -41,6 +41,21 @@ function isMediaPath(path: string, prefix: string): boolean {
   return path === prefix || path.startsWith(`${prefix}/`);
 }
 
+/**
+ * A serverless instance starts with an empty index, and a request may land on
+ * one that has not read the folder yet. Rather than refusing a photograph the
+ * browser was just given a token for, give the instance one bounded chance to
+ * catch up.
+ */
+async function ensureIndexed(env: Env, id: string): Promise<void> {
+  const store = openStore(env);
+  if (await store.has(id)) return;
+  await Promise.race([
+    drainSync(env, 3).catch(() => undefined),
+    new Promise((resolve) => setTimeout(resolve, 5_000)),
+  ]);
+}
+
 function isSecure(request: Request): boolean {
   return new URL(request.url).protocol === 'https:';
 }
@@ -211,7 +226,7 @@ export async function handleRequest(
       const expected = await photoToken(env, id);
       if (!safeEqual(token, expected)) return json({ error: 'unauthorized' }, 401);
       if (photoSource(env) === 'fixtures') return json({ error: 'not_found' }, 404);
-      if (!(await openStore(env).has(id))) return json({ error: 'not_found' }, 404);
+      await ensureIndexed(env, id);
 
       const range = request.headers.get('range');
       const media =
@@ -264,9 +279,9 @@ export async function handleRequest(
         });
       }
 
-      // Only files in the index can be proxied, so this endpoint cannot be used
-      // to fetch arbitrary Drive ids.
-      if (!(await openStore(env).has(id))) return json({ error: 'not_found' }, 404);
+      // The token is an HMAC of the file id, so it already proves this id was
+      // issued by the archive and cannot be used to fetch arbitrary Drive ids.
+      await ensureIndexed(env, id);
 
       const publicMode = photoSource(env) !== 'drive';
       const image = publicMode

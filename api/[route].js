@@ -1338,6 +1338,14 @@ function mediaId(path, prefix, url) {
 function isMediaPath(path, prefix) {
   return path === prefix || path.startsWith(`${prefix}/`);
 }
+async function ensureIndexed(env, id) {
+  const store = openStore(env);
+  if (await store.has(id)) return;
+  await Promise.race([
+    drainSync(env, 3).catch(() => void 0),
+    new Promise((resolve) => setTimeout(resolve, 5e3))
+  ]);
+}
 function isSecure(request) {
   return new URL(request.url).protocol === "https:";
 }
@@ -1468,7 +1476,7 @@ async function handleRequest(request, rawEnv, ctx) {
       const expected = await photoToken(env, id);
       if (!safeEqual(token, expected)) return json({ error: "unauthorized" }, 401);
       if (photoSource(env) === "fixtures") return json({ error: "not_found" }, 404);
-      if (!await openStore(env).has(id)) return json({ error: "not_found" }, 404);
+      await ensureIndexed(env, id);
       const range = request.headers.get("range");
       const media = photoSource(env) === "drive" ? await fetchVideo(env, id, range) : await fetchPublicVideo(id, range);
       const headers = {
@@ -1504,7 +1512,7 @@ async function handleRequest(request, rawEnv, ctx) {
           }
         });
       }
-      if (!await openStore(env).has(id)) return json({ error: "not_found" }, 404);
+      await ensureIndexed(env, id);
       const publicMode = photoSource(env) !== "drive";
       const image = publicMode ? await fetchPublicPhoto(id, size, version) : await fetchPhoto(env, id, size, version);
       return new Response(image.body, {
