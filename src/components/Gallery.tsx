@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Camera } from '../gallery/camera';
-import { atomAt, atomX, atomY, buildUniverse } from '../gallery/layout';
+import { atomAt, atomX, atomY, buildUniverse, collide } from '../gallery/layout';
 import { createRenderer, type Renderer } from '../gallery/renderer';
 import type { Photo, PhotoSource, Rect } from '../lib/types';
 import { SITE } from '../config';
@@ -60,6 +60,8 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
   // Draws one frame at once. The animation loop is paused in a hidden tab, so
   // direct interactions repaint themselves instead of waiting for it.
   const paintRef = useRef<(() => void) | null>(null);
+  /** The bubble currently held by the pointer, if any: it cannot be pushed. */
+  const carriedRef = useRef(-1);
   const hoverRef = useRef(-1);
   const nowRef = useRef(0);
   const fadeRef = useRef({ start: 0, duration: 1100 });
@@ -131,6 +133,11 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
 
     const paint = () => {
       nowRef.current = performance.now();
+      // Bubbles collide on the spot too, so a carried one shoves its neighbours
+      // even when the animation frame is paused in a hidden tab.
+      for (let pass = 0; pass < 3; pass += 1) {
+        collide(layoutRef.current, carriedRef.current);
+      }
       renderer.render(camera, hoverRef.current, 1, nowRef.current);
     };
     paintRef.current = paint;
@@ -290,6 +297,7 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
             worldY: world.y,
             moved: false,
           };
+          carriedRef.current = hit;
           hoverRef.current = hit;
         }
       } else if (pointers.size === 2) {
@@ -334,6 +342,8 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
             carry.moved = true;
             drag.moved = true;
           }
+          // Collide with whatever it is pressed into, then draw at once.
+          paint();
           hoverRef.current = carry.index;
           canvas.style.cursor = 'grabbing';
           return;
@@ -365,6 +375,7 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
         if (carry) {
           const carried = carry;
           carry = null;
+          carriedRef.current = -1;
           if (carried.moved) saveOffsets();
           else {
             const point = position(event);
@@ -382,6 +393,7 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
         drag = null;
         pinch = null;
         carry = null;
+        carriedRef.current = -1;
       } else if (pointers.size === 1) {
         const [point] = [...pointers.values()];
         drag = {
@@ -455,6 +467,7 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
       lastFrame = now;
       nowRef.current = now;
       camera.update(now, dt);
+      collide(layoutRef.current, carriedRef.current);
 
       const fade = fadeRef.current;
       let opacity = 1;
@@ -473,7 +486,13 @@ export function Gallery({ photos, syncing, arrival }: GalleryProps) {
     // `requestAnimationFrame` pauses in background tabs. This slow tick keeps
     // thumbnails arriving so the field is already full when it is looked at again.
     const backgroundTick = window.setInterval(() => {
-      if (document.hidden) renderer.render(camera, hoverRef.current, 1, performance.now());
+      if (!document.hidden) return;
+      const now = performance.now();
+      // A push dropped just before the tab went quiet still finishes separating.
+      for (let pass = 0; pass < 4; pass += 1) {
+        collide(layoutRef.current, carriedRef.current);
+      }
+      renderer.render(camera, hoverRef.current, 1, now);
     }, 400);
 
     return () => {

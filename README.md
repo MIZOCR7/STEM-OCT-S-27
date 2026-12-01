@@ -55,6 +55,11 @@ scripts/          worker bundler, Drive credential check, sync + public-mode ver
   is dropped, and the positions are remembered in the visitor's browser. A carried photograph is held
   inside the screen, so it can never be lost off the edge. Videos are atoms too — their atom is a frame
   from the video, and opening one plays it in the same frame.
+- **Solid bubbles**: every atom is a disc, and two of them may touch but never share the same space.
+  Dragging one into another pushes the other aside, and a pushed one pushes its own neighbours, so a pile
+  parts in a single gesture. A pushed photograph keeps the place it was pushed to — the shove is written
+  into the same remembered offset a drag writes — and a shove stops at the edge of the field. Nothing
+  moves on its own: the slow drift is a sine, so the quiet field is never reorganised.
 - **Live**: the client polls the index and folds new, replaced and deleted photographs into the field in
   place, keeping the ones you are looking at exactly where they are.
 - **Opening and closing**: the preview grows out of the icon that was clicked (a circle that unrolls into
@@ -281,6 +286,13 @@ build.
   `27×27 px` for a `27 px` atom), rather than at a screen corner.
 - On a 390×844 viewport the open frame measured `16, 277, 359×269` — fully inside the screen — and a
   photograph dragged far past the edge stayed inside it on screen.
+- Bubble physics (`bun run test:collide`, 8 checks): an idle 40-atom field never moves itself over 120
+  passes; a photograph carried straight onto another is separated until nothing overlaps, while the
+  carried one stays exactly where it was dropped; a pushed bubble pushes the next one as well; and 1,200
+  atoms cost `0.56 ms` per collision pass.
+- In the browser, dropping one icon onto another on a fresh field (`31.5 px` apart) left them `20.4 px`
+  apart — clear of each other, and clear even at the far end of both drifts — with the pushed icon's new
+  position saved next to the carried one's.
 - Dragging an atom moves it exactly with the pointer (measured 160×70 px for a 160×70 px drag), leaves the
   preview closed, and writes the new position to `localStorage`; empty space still pans the camera.
 - `/api/video/:id` streams a byte range end to end (`206 Partial Content`, `content-range`, matching

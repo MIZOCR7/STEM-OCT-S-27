@@ -11,7 +11,8 @@
     "drive:test": "node scripts/test-drive.mjs",
     "test:sync": "bun scripts/test-sync.mjs",
     "test:public": "bun scripts/test-public.mjs",
-    "test:vercel": "node scripts/test-vercel.mjs"
+    "test:vercel": "node scripts/test-vercel.mjs",
+    "test:collide": "node scripts/test-collide.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",
